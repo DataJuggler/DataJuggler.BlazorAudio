@@ -4,7 +4,7 @@
     <TargetFramework>net11.0</TargetFramework>
     <RazorLangVersion>3.0</RazorLangVersion>
     <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
-    <Version>11.0.0</Version>
+    <Version>11.1.0</Version>
     <Description>A component to make it easy to play audio or audio on the web.</Description>
     <PackageReadmeFile>ReadMe.md</PackageReadmeFile>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -33,7 +33,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Remove="BlazorJSBridge.cs" />
+    <Compile Remove="AudioPlayer.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -42,7 +42,6 @@
 
 
   <ItemGroup>
-    <PackageReference Include="DataJuggler.AudioTools" Version="10.0.1" />
     <PackageReference Include="DataJuggler.Blazor.Components" Version="11.0.3" />
     <PackageReference Include="Microsoft.AspNetCore.Components" Version="11.0.0" />
     <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="11.0.0" />

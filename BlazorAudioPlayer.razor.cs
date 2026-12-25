@@ -8,7 +8,6 @@ using DataJuggler.UltimateHelper;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
 using System;
-using System.ComponentModel;
 using System.Threading.Tasks;
 
 #endregion
@@ -21,15 +20,16 @@ namespace DataJuggler.BlazorAudio
     /// This class is used to play audios and provide information on what button was clicked,
     /// so audio play time can be determined.
     /// </summary>
-    public partial class BlazorAudioPlayer : IBlazorComponent
+    public partial class BlazorAudioPlayer : IBlazorComponent, IAsyncDisposable
     {
         
         #region Private Variables
         private bool allowContextMenu;
         private bool allowDownloads;
         private string audioDuration;
-        private AudioPlayer audioPlayer;
+        private ElementReference audioElement;
         private string audioUrl;
+        private bool attached;
         private string contextMenuInfo;
         private string controlsList;
         private string displayTime;
@@ -38,9 +38,14 @@ namespace DataJuggler.BlazorAudio
         private double graphHeight;
         private string graphHeightStyle;
         private string graphStyle;        
+        private IJSRuntime jsRuntime;
+        private bool loadPending;
         private string name;
         private TimeSpan currentTime;
         private IBlazorComponentParent parent;
+        private DotNetObjectReference<BlazorAudioPlayer> playerReference;
+        private bool playing;
+        private bool playPending;
         private bool showControlsContainer;
         private double percentComplete;
         private string transitionDuration;
@@ -62,6 +67,45 @@ namespace DataJuggler.BlazorAudio
         
         #region Events
             
+            #region AudioEnded(bool ended)
+            /// <summary>
+            /// This event is fired by the browser when the audio finishes
+            /// </summary>
+            [JSInvokable]
+            public void AudioEnded(bool ended)
+            {
+                // No longer playing
+                Playing = false;
+
+                // hide the progressbar
+                ProgressDisplay = "none";
+
+                // Reset to 0
+                PercentComplete = 0;
+                CurrentTime = TimeSpan.Zero;
+                DisplayTime = TimeHelper.FormatDisplayTime(CurrentTime) + " / ";
+
+                // Update
+                Refresh();
+            }
+            #endregion
+
+            #region DurationChanged(double seconds)
+            /// <summary>
+            /// This event is fired by the browser when the length of the audio is known
+            /// </summary>
+            [JSInvokable]
+            public void DurationChanged(double seconds)
+            {
+                // Set the Duration
+                Duration = TimeSpan.FromSeconds(seconds);
+                AudioDuration = TimeHelper.FormatDisplayTime(Duration.TotalSeconds);
+
+                // Update
+                Refresh();
+            }
+            #endregion
+
             #region GraphClicked()
             /// <summary>
             /// This method is called when the Graph is Clicked
@@ -71,12 +115,123 @@ namespace DataJuggler.BlazorAudio
                 // to do: Figure out the current time clicked
                 // to do: Set current time in audio
             }
-        #endregion
+            #endregion
+
+            #region OnAfterRenderAsync(bool firstRender)
+            /// <summary>
+            /// This event is fired after the component is displayed. The browser can't be called before this.
+            /// </summary>
+            protected override async Task OnAfterRenderAsync(bool firstRender)
+            {
+                // if this is the first time
+                if (firstRender)
+                {
+                    // Create the reference the browser uses to send messages to this object
+                    PlayerReference = DotNetObjectReference.Create(this);
+
+                    // Connect to the browser
+                    Attached = await BlazorJSBridge.Attach(JSRuntime, AudioElement, PlayerReference);
+                }
+
+                // Load the audio if needed
+                await UpdateBrowser();
+            }
+            #endregion
+
+            #region PlayingChanged(bool isPlaying)
+            /// <summary>
+            /// This event is fired by the browser when the audio is played or paused
+            /// </summary>
+            [JSInvokable]
+            public void PlayingChanged(bool isPlaying)
+            {
+                // Set the value
+                Playing = isPlaying;
+
+                // Update
+                Refresh();
+            }
+            #endregion
+
+            #region TimeChanged(double seconds)
+            /// <summary>
+            /// This event is fired by the browser once per second while the audio is playing
+            /// </summary>
+            [JSInvokable]
+            public void TimeChanged(double seconds)
+            {
+                // Update the time and the progressbar
+                UpdateTimeLabel(TimeSpan.FromSeconds(seconds));
+            }
+            #endregion
 
         #endregion
         
         #region Methods
             
+            #region DisposeAsync()
+            /// <summary>
+            /// This method stops the audio when this component is removed from the page
+            /// </summary>
+            public async ValueTask DisposeAsync()
+            {
+                // if connected to the browser
+                if (Attached)
+                {
+                    // No longer connected
+                    Attached = false;
+
+                    // Disconnect
+                    await BlazorJSBridge.Detach(JSRuntime, AudioElement);
+                }
+
+                // if the PlayerReference exists
+                if (NullHelper.Exists(PlayerReference))
+                {
+                    // Dispose
+                    PlayerReference.Dispose();
+                }
+            }
+            #endregion
+
+            #region GetBrowserUrl(string path)
+            /// <summary>
+            /// This method returns the url the browser needs to play a file.
+            /// Paths such as C:\MySite\wwwroot\Sounds\Win.mp3 are returned as Sounds/Win.mp3.
+            /// The file must be in the wwwroot folder, because the browser can't read any other files on the server.
+            /// </summary>
+            public static string GetBrowserUrl(string path)
+            {
+                // initial value
+                string browserUrl = path;
+
+                // locals
+                string folderName = "wwwroot";
+                int index = -1;
+
+                // If the path string exists
+                if (TextHelper.Exists(path))
+                {
+                    // find the wwwroot folder
+                    index = path.LastIndexOf(folderName, StringComparison.OrdinalIgnoreCase);
+
+                    // if this is a path on the server
+                    if (index >= 0)
+                    {
+                        // Take everything after wwwroot
+                        browserUrl = path.Substring(index + folderName.Length);
+                        browserUrl = browserUrl.Replace("\\", "/").TrimStart('/');
+
+                        // these have a special meaning in a url
+                        browserUrl = browserUrl.Replace("%", "%25").Replace("#", "%23").Replace("?", "%3F");
+                    }
+                }
+
+                // return value
+                return browserUrl;
+            }
+            #endregion
+
             #region GetCurrentTime()
             /// <summary>
             /// This method returns the Current Time
@@ -84,7 +239,7 @@ namespace DataJuggler.BlazorAudio
             public int GetCurrentTime()
             {
                 // initial value
-                int currentTime = 0;
+                int currentTime = (int) CurrentTime.TotalSeconds;
                 
                 // return value
                 return currentTime;
@@ -115,46 +270,78 @@ namespace DataJuggler.BlazorAudio
                 
                 // Default to true
                 ShowControlsContainer = true;
-
-                // If the AudioUrl string exists
-                if (TextHelper.Exists(AudioUrl))
-                {
-                    AudioPlayer = new AudioPlayer(AudioUrl, this);
-                    Duration = AudioPlayer.Duration;
-                    AudioDuration = TimeHelper.FormatDisplayTime(Duration.TotalSeconds);
-                    CurrentTime = TimeSpan.Zero;
-                    DisplayTime = TimeHelper.FormatDisplayTime(CurrentTime) + " / ";
-                    AudioPlayer.OnTimeUpdated += UpdateTimeLabel;
-                }
             }
             #endregion
             
+            #region LoadAudio()
+            /// <summary>
+            /// This method resets the display and loads the current AudioUrl in the browser
+            /// </summary>
+            private void LoadAudio()
+            {
+                // Reset
+                Playing = false;
+                PlayPending = false;
+                PercentComplete = 0;
+                ProgressDisplay = "none";
+                Duration = TimeSpan.Zero;
+                AudioDuration = "";
+                CurrentTime = TimeSpan.Zero;
+                DisplayTime = TimeHelper.FormatDisplayTime(CurrentTime) + " / ";
+
+                // The browser needs to load this
+                LoadPending = true;
+            }
+            #endregion
+
             #region PlayOrPause()
             /// <summary>
             /// method Play Or Pause
             /// </summary>
             public void PlayOrPause()
             {
-                if (HasAudioPlayer)
+                // if there is something to play
+                if (HasAudioUrl)
                 {
-                    if (Playing)
-                    {
-                        TransitionDuration = "width 0s linear";
-
-                        // Pause Playing
-                        AudioPlayer.Pause();
-                    }
-                    else
-                    {
-                        TransitionDuration = "width 1s linear";
-
-                        // show the progressbar
-                        ProgressDisplay = "block";
-
-                        // Press Play
-                        AudioPlayer.Play();
-                    }
+                    // Play or pause in the browser
+                    InvokeAsync(PlayOrPauseAsync);
                 }
+            }
+            #endregion
+
+            #region PlayOrPauseAsync()
+            /// <summary>
+            /// This method plays or pauses the audio in the browser
+            /// </summary>
+            private async Task PlayOrPauseAsync()
+            {
+                // if already playing
+                if (Playing)
+                {
+                    TransitionDuration = "width 0s linear";
+
+                    // Set this now, in case this is called again before the browser responds
+                    Playing = false;
+
+                    // Pause Playing
+                    await BlazorJSBridge.Pause(JSRuntime, AudioElement);
+                }
+                else
+                {
+                    TransitionDuration = "width 1s linear";
+
+                    // show the progressbar
+                    ProgressDisplay = "block";
+
+                    // Play as soon as the browser is ready
+                    PlayPending = true;
+
+                    // Press Play
+                    await UpdateBrowser();
+                }
+
+                // Update
+                Refresh();
             }
             #endregion
             
@@ -206,6 +393,12 @@ namespace DataJuggler.BlazorAudio
             {
                 // Set the AudioURL
                 AudioUrl = audioFilePath;
+
+                // Start at the beginning, even if this is the same file
+                LoadAudio();
+
+                // Update the UI, which also loads the audio
+                Refresh();
             }
             #endregion
             
@@ -223,6 +416,41 @@ namespace DataJuggler.BlazorAudio
             }
             #endregion
             
+            #region UpdateBrowser()
+            /// <summary>
+            /// This method loads and plays the audio, if either is waiting
+            /// </summary>
+            private async Task UpdateBrowser()
+            {
+                // if connected to the browser
+                if (Attached)
+                {
+                    // if there is new audio to load
+                    if ((LoadPending) && (HasAudioUrl))
+                    {
+                        // Only load this once
+                        LoadPending = false;
+
+                        // Load
+                        await BlazorJSBridge.Load(JSRuntime, AudioElement, GetBrowserUrl(AudioUrl));
+                    }
+
+                    // if waiting to play
+                    if (PlayPending)
+                    {
+                        // Only play this once
+                        PlayPending = false;
+
+                        // Set this now, in case this is called again before the browser responds
+                        Playing = true;
+
+                        // Play, this will be false if the browser could not play this
+                        Playing = await BlazorJSBridge.Play(JSRuntime, AudioElement);
+                    }
+                }
+            }
+            #endregion
+
             #region UpdateTimeLabel(TimeSpan currentTime)
             /// <summary>
             /// method Update Time Label
@@ -313,6 +541,17 @@ namespace DataJuggler.BlazorAudio
             }
             #endregion
                 
+            #region Attached
+            /// <summary>
+            /// This property gets or sets the value for 'Attached'.
+            /// </summary>
+            private bool Attached
+            {
+                get { return attached; }
+                set { attached = value; }
+            }
+            #endregion
+                
             #region AudioDuration
             /// <summary>
             /// This property gets or sets the value for 'AudioDuration'.
@@ -324,14 +563,14 @@ namespace DataJuggler.BlazorAudio
             }
             #endregion
                 
-            #region AudioPlayer
+            #region AudioElement
             /// <summary>
-            /// This property gets or sets the value for 'AudioPlayer'.
+            /// This property gets or sets the value for 'AudioElement'.
             /// </summary>
-            public AudioPlayer AudioPlayer
+            public ElementReference AudioElement
             {
-                get { return audioPlayer; }
-                set { audioPlayer = value; }
+                get { return audioElement; }
+                set { audioElement = value; }
             }
             #endregion
                 
@@ -345,11 +584,15 @@ namespace DataJuggler.BlazorAudio
                 get { return audioUrl; }
                 set 
                 {
-                    // set the value
-                    audioUrl = value;
+                    // if the value changed
+                    if (audioUrl != value)
+                    {
+                        // set the value
+                        audioUrl = value;
 
-                    // Perform initializations for this object
-                    Init();
+                        // Load the new audio
+                        LoadAudio();
+                    }
                 }
             }
             #endregion
@@ -471,19 +714,19 @@ namespace DataJuggler.BlazorAudio
             }
             #endregion
                 
-            #region HasAudioPlayer
+            #region HasAudioUrl
             /// <summary>
-            /// This property returns true if this object has an 'AudioPlayer'.
+            /// This property returns true if the 'AudioUrl' exists.
             /// </summary>
-            public bool HasAudioPlayer
+            public bool HasAudioUrl
             {
                 get
                 {
                     // initial value
-                    bool hasAudioPlayer = (this.AudioPlayer != null);
+                    bool hasAudioUrl = (TextHelper.Exists(this.AudioUrl));
                         
                     // return value
-                    return hasAudioPlayer;
+                    return hasAudioUrl;
                 }
             }
             #endregion
@@ -502,6 +745,29 @@ namespace DataJuggler.BlazorAudio
                     // return value
                     return hasParent;
                 }
+            }
+            #endregion
+                
+            #region JSRuntime
+            /// <summary>
+            /// This property gets or sets the value for 'JSRuntime'.
+            /// </summary>
+            [Inject]
+            public IJSRuntime JSRuntime
+            {
+                get { return jsRuntime; }
+                set { jsRuntime = value; }
+            }
+            #endregion
+                
+            #region LoadPending
+            /// <summary>
+            /// This property gets or sets the value for 'LoadPending'.
+            /// </summary>
+            private bool LoadPending
+            {
+                get { return loadPending; }
+                set { loadPending = value; }
             }
             #endregion
                 
@@ -567,27 +833,36 @@ namespace DataJuggler.BlazorAudio
             }
             #endregion
             
+            #region PlayerReference
+            /// <summary>
+            /// This property gets or sets the value for 'PlayerReference'.
+            /// </summary>
+            private DotNetObjectReference<BlazorAudioPlayer> PlayerReference
+            {
+                get { return playerReference; }
+                set { playerReference = value; }
+            }
+            #endregion
+            
             #region Playing
             /// <summary>
             /// This property gets or sets the value for 'Playing'.
             /// </summary>
             public bool Playing
             {
-                get
-                {
-                    // initial value
-                    bool isPlaying = false;
-                        
-                    // if the value for HasAudioPlayer is true
-                    if (HasAudioPlayer)
-                    {
-                        // Set the return value
-                        isPlaying = AudioPlayer.IsPlaying;
-                    }
-                        
-                    // return value
-                    return isPlaying;
-                }
+                get { return playing; }
+                private set { playing = value; }
+            }
+            #endregion
+            
+            #region PlayPending
+            /// <summary>
+            /// This property gets or sets the value for 'PlayPending'.
+            /// </summary>
+            private bool PlayPending
+            {
+                get { return playPending; }
+                set { playPending = value; }
             }
             #endregion
                 

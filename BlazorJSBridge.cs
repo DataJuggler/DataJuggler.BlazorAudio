@@ -3,7 +3,9 @@
 #region using statements
 
 using DataJuggler.UltimateHelper;
+using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
+using System;
 using System.Threading.Tasks;
 
 #endregion
@@ -13,157 +15,127 @@ namespace DataJuggler.BlazorAudio
 
     #region class BlazorJSBridge
     /// <summary>
-    /// This method is used to communicate with the BlazorJSInterop file
+    /// This class is used to communicate with the BlazorJSInterop.js file, which plays the audio in the browser.
     /// </summary>
     public class BlazorJSBridge
     {
         
         #region Private Variables
+        private const string ScriptPath = "./_content/DataJuggler.BlazorAudio/BlazorJSInterop.js";
         #endregion
         
         #region Methods
             
-            #region GetCurrentTime(IJSRuntime jsRuntime)
+            #region Attach(IJSRuntime jsRuntime, ElementReference audioElement, DotNetObjectReference<BlazorAudioPlayer> audioPlayer)
             /// <summary>
-            /// method Get Current Time
+            /// This method loads the JavaScript file, and connects the audio element to the BlazorAudioPlayer
             /// </summary>
-            public async static Task<int> GetCurrentTime(IJSRuntime jsRuntime)
+            public async static Task<bool> Attach(IJSRuntime jsRuntime, ElementReference audioElement, DotNetObjectReference<BlazorAudioPlayer> audioPlayer)
             {
-                // set the value
-                int currentTime = 0;
+                // initial value
+                bool attached = false;
                 
                 try
                 {
-                    // set the value
-                    var audioTime = await jsRuntime.InvokeAsync<double>("BlazorJSFunctions.GetCurrentTime");
+                    // Load the JavaScript file, so the host project does not need a script tag
+                    await jsRuntime.InvokeAsync<IJSObjectReference>("import", ScriptPath);
                     
-                    // return the value cast as an int
-                    currentTime = (int) audioTime;
+                    // Connect the audio element
+                    await jsRuntime.InvokeVoidAsync("BlazorAudioFunctions.Attach", audioElement, audioPlayer);
+                    
+                    // set to true
+                    attached = true;
                 }
-                catch (System.Exception error)
+                catch (Exception error)
                 {
                     // for debugging only
-                    DebugHelper.WriteDebugError("GetCurrentTime", "BlazorJSBridge", error);
+                    DebugHelper.WriteDebugError("Attach", "BlazorJSBridge", error);
                 }
                 
                 // return value
-                return currentTime;
-            }
-            #endregion
-
-            #region GetAudioDuration(IJSRuntime jsRuntime)
-            /// <summary>
-            /// method Gets Audio Length
-            /// </summary>
-            public async static Task<double> GetAudioDuration(IJSRuntime jsRuntime)
-            {
-                // set the value
-                double audioDuration = 0;
-                
-                try
-                {
-                    // set the value
-                    audioDuration = await jsRuntime.InvokeAsync<double>("BlazorJSFunctions.GetAudioDuration");
-                }
-                catch (System.Exception error)
-                {
-                    // for debugging only
-                    DebugHelper.WriteDebugError("GetAudioDuration", "BlazorJSBridge", error);
-                }
-                
-                // return value
-                return audioDuration;
-            }
-            #endregion
-
-            #region IsAudioPlaying(IJSRuntime jsRuntime)
-            /// <summary>
-            /// method Gets Audio Length
-            /// </summary>
-            public async static Task<int> IsAudioPlaying(IJSRuntime jsRuntime)
-            {
-                // set the value
-                int isAudioPlaying = 0;
-                
-                try
-                {
-                    // set the value
-                    isAudioPlaying = await jsRuntime.InvokeAsync<int>("BlazorJSFunctions.IsAudioPlaying");
-                }
-                catch (System.Exception error)
-                {
-                    // for debugging only
-                    DebugHelper.WriteDebugError("IsAudioPlaying", "BlazorJSBridge", error);
-                }
-                
-                // return value
-                return isAudioPlaying;
+                return attached;
             }
             #endregion
             
-            #region PlayOrPause(IJSRuntime jsRuntime)
+            #region Detach(IJSRuntime jsRuntime, ElementReference audioElement)
             /// <summary>
-            /// method Play Or Pause
+            /// This method stops the audio and disconnects the audio element
             /// </summary>
-            public async static Task<int> PlayOrPause(IJSRuntime jsRuntime)
+            public async static Task Detach(IJSRuntime jsRuntime, ElementReference audioElement)
             {
-                // set the value
-                int action = 0;
-                
                 try
                 {
-                    // set the value
-                    action = await jsRuntime.InvokeAsync<int>("BlazorJSFunctions.PlayOrPause");
-                    
-                    // return true
-                    action = 1;
+                    // Disconnect the audio element
+                    await jsRuntime.InvokeVoidAsync("BlazorAudioFunctions.Detach", audioElement);
                 }
-                catch
+                catch (Exception error)
                 {
-                    
+                    // This is expected if the visitor closed the page
+                    DebugHelper.WriteDebugError("Detach", "BlazorJSBridge", error);
                 }
-                
-                // return value
-                return action;
             }
             #endregion
             
-            #region Prompt(IJSRuntime jsRuntime, string message)
+            #region Load(IJSRuntime jsRuntime, ElementReference audioElement, string url)
             /// <summary>
-            /// method Prompt
+            /// This method sets the sound to play
             /// </summary>
-            public static ValueTask<string> Prompt(IJSRuntime jsRuntime, string message)
+            public async static Task Load(IJSRuntime jsRuntime, ElementReference audioElement, string url)
             {
-                // Implemented in exampleJsInterop.js
-                return jsRuntime.InvokeAsync<string>(
-                "exampleJsFunctions.showPrompt",
-                message);
+                try
+                {
+                    // Load the sound
+                    await jsRuntime.InvokeVoidAsync("BlazorAudioFunctions.Load", audioElement, url);
+                }
+                catch (Exception error)
+                {
+                    // for debugging only
+                    DebugHelper.WriteDebugError("Load", "BlazorJSBridge", error);
+                }
             }
             #endregion
             
-            #region TimeMonitor(IJSRuntime jsRuntime)
+            #region Pause(IJSRuntime jsRuntime, ElementReference audioElement)
             /// <summary>
-            /// This method Time Monitor
+            /// This method pauses the audio
             /// </summary>
-            public static async Task<int> TimeMonitor(IJSRuntime jsRuntime)
+            public async static Task Pause(IJSRuntime jsRuntime, ElementReference audioElement)
             {
-                 // set the value
-                int action = 0;
+                try
+                {
+                    // Pause
+                    await jsRuntime.InvokeVoidAsync("BlazorAudioFunctions.Pause", audioElement);
+                }
+                catch (Exception error)
+                {
+                    // for debugging only
+                    DebugHelper.WriteDebugError("Pause", "BlazorJSBridge", error);
+                }
+            }
+            #endregion
+            
+            #region Play(IJSRuntime jsRuntime, ElementReference audioElement)
+            /// <summary>
+            /// This method plays the audio. Returns false if the browser could not play it.
+            /// </summary>
+            public async static Task<bool> Play(IJSRuntime jsRuntime, ElementReference audioElement)
+            {
+                // initial value
+                bool played = false;
                 
                 try
                 {
-                    await jsRuntime.InvokeAsync<int>("BlazorJSFunctions.OnTimedUpdate");
-                    
-                    // return true
-                    action = 1;
+                    // Play
+                    played = await jsRuntime.InvokeAsync<bool>("BlazorAudioFunctions.Play", audioElement);
                 }
-                catch
+                catch (Exception error)
                 {
-                    
+                    // for debugging only
+                    DebugHelper.WriteDebugError("Play", "BlazorJSBridge", error);
                 }
                 
                 // return value
-                return action;
+                return played;
             }
             #endregion
             

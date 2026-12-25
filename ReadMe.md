@@ -1,6 +1,17 @@
 ﻿This project is designed to play audio for a Blazor project.
 
+The audio is played by the browser, so the audio files must be in your wwwroot folder.
+You can use a url or a full path:
+
+    AudioPlayer.SetAudioUrl("Sounds/Success1.mp3");
+    AudioPlayer.PlayOrPause();
+
 # Updates
+
+12.25.2026: Version 11.1.0 plays the audio in the browser, instead of on the server with NAudio.
+Before this, a site only had sound if the server and the browser were the same computer, and
+servers without a sound card had an error. Audio files must now be in the wwwroot folder.
+The AudioPlayer class was removed, and DataJuggler.AudioTools is no longer needed.
 
 11.14.2026: This project has been updated to .NET 11
 

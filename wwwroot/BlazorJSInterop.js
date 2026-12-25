@@ -1,158 +1,102 @@
-// This file is to show how a library package may provide JavaScript interop features
-// wrapped in a .NET API
+// This file plays the audio in the visitor's browser. BlazorJSBridge.cs calls these functions.
+// Each function is passed the audio element to use, so more than one player can be on a page.
 
-window.BlazorJSFunctions =
+window.BlazorAudioFunctions =
 {
-    GetCurrentTime: function()
+    Attach: function (audioPlayer, dotNetPlayer)
     {
-        // inititial value
-        var returnValue = 0;
+        // the last whole second sent to Blazor
+        var lastSecond = -1;
 
-        // get the audioPlayer
-        var audioPlayer = document.getElementById("audioPlayer"); 
-
-        try
-        {  
-            // set the returnVaalue
-            returnValue = audioPlayer.currentTime;
-        }
-        catch (err)
+        // This method sends a message to the BlazorAudioPlayer
+        var notify = function (methodName, value)
         {
-            // return a negative value
-            returnValue = -1;
-        }
+            // the page may have been closed, so ignore any errors
+            dotNetPlayer.invokeMethodAsync(methodName, value).catch(function () { });
+        };
 
-        // return the returnValue
-        return returnValue;
-    },
-    IsAudioPlaying: function()
-    {
-        // inititial value
-        var returnValue = 0;
-
-        try
+        audioPlayer.ondurationchange = function ()
         {
-            // get the audioPlayer
-            var audioPlayer = document.getElementById("audioPlayer");
-
-            // is the audio currently playing
-            var isAudioPlaying = audio => !!(audioPlayer.currentTime > 0 && !audioPlayer.paused && !audioPlayer.ended && audioPlayer.readyState > 2);
-
-            if (isAudioPlaying)
+            // if the duration is known
+            if (isFinite(audioPlayer.duration))
             {
-                // set the returnVaalue
-                returnValue = 1;
+                notify("DurationChanged", audioPlayer.duration);
             }
-            else
+        };
+
+        audioPlayer.ontimeupdate = function ()
+        {
+            // get the current second
+            var second = Math.floor(audioPlayer.currentTime);
+
+            // only send this once per second
+            if (second !== lastSecond)
             {
-                // set the returnVaalue
-                returnValue = 0;
+                // store
+                lastSecond = second;
+
+                notify("TimeChanged", audioPlayer.currentTime);
             }
-        }
-        catch (err) {
-            // return a negative value
-            returnValue = -1;
-        }
+        };
 
-        // return the returnValue
-        return returnValue;
+        audioPlayer.onplaying = function () { notify("PlayingChanged", true); };
+        audioPlayer.onpause = function () { notify("PlayingChanged", false); };
+        audioPlayer.onended = function () { notify("AudioEnded", true); };
+
+        // Some phones will not play a sound until the player has been loaded by a tap or click
+        document.addEventListener("click", function ()
+        {
+            // if not playing or paused part way through
+            if ((audioPlayer.paused) && (audioPlayer.currentTime === 0) && (audioPlayer.src))
+            {
+                audioPlayer.load();
+            }
+        }, { once: true });
     },
-    GetAudioDuration: function ()
+    Detach: function (audioPlayer)
     {
-        // inititial value
-        var returnValue = 0;
+        // stop sending messages
+        audioPlayer.ondurationchange = null;
+        audioPlayer.ontimeupdate = null;
+        audioPlayer.onplaying = null;
+        audioPlayer.onpause = null;
+        audioPlayer.onended = null;
 
-        // get the audioPlayer
-        var audioPlayer = document.getElementById("audioPlayer");
-
-        try
-        {
-            // set the returnVaalue
-            returnValue = audioPlayer.duration;
-        }
-        catch (err)
-        {
-            // return a negative value
-            returnValue = -1;
-        }
-
-        // return the returnValue
-        return returnValue;
+        // stop the sound
+        audioPlayer.pause();
     },
-    OnTimedUpdate: function()
+    Load: function (audioPlayer, url)
+    {
+        // stop the current sound
+        audioPlayer.pause();
+
+        // set the new sound
+        audioPlayer.src = url;
+    },
+    Play: async function (audioPlayer)
     {
         // initial value
-        var returnValue = 0;
+        var played = false;
 
-        // get the audioPlayer
-        var audioPlayer = document.getElementById("audioPlayer"); 
-
-        audioPlayer.ontimeupdate = function () { hookAudio() };
-
-        // return value
-        return returnValue;
-
-        function hookAudio()
+        try
         {
-            var timestamp = Math.round(audioPlayer.currentTime);
+            // Start playing
+            await audioPlayer.play();
 
-            // get hours minutes and seconds
-            var hours = Math.floor(timestamp / 3600);            
-            var minutes = Math.floor(timestamp / 60) - (hours * 60);
-            var seconds = Math.floor(timestamp % 60);
-
-            // get the formatted time
-            var formatted = hours.toString().padStart(2, '0') + ':' + minutes.toString().padStart(2, '0') + ':' + seconds.toString().padStart(2, '0');
-
-            // if only seconds
-            if (formatted.startsWith("00:00"))
-            {
-                // start after the 3 zeros
-                formatted = formatted.substring(4);
-            }
-            else if (formatted.startsWith("00:0"))
-            {
-                // start after the 3 zeros
-                formatted = formatted.substring(4);
-            }
-            else if (formatted.startsWith("00:"))
-            {
-                // now replace out any unneeded trailing 0's
-                formatted = formatted.substring(3);
-            }
-            
-            // Display the current position of the audio in a label element with id="audioTime"
-            document.getElementById("audioTime").innerHTML = formatted;
+            // set to true
+            played = true;
         }
-    },
-    ShowPrompt: function (message)
-    {
-        return prompt(message, 'Message From Webpage');
-    },
-    PlayOrPause: function (text)
-    {
-        // original value
-        var returnValue = 0;
-
-        // get the audioPlayer
-        var audioPlayer = document.getElementById("audioPlayer"); 
-
-            try {
-                if (audioPlayer.paused) {
-                    audioPlayer.play();
-                }
-                else {
-                    audioPlayer.pause()
-                }
-
-                // set to 1;
-                returnValue = 1;
-            }
-            catch (err) {
-                returnValue = -2;
-            }
+        catch (err)
+        {
+            // The file was not found, or the browser blocked the sound
+            console.warn("BlazorAudioPlayer could not play " + audioPlayer.src + ". " + err.message);
+        }
 
         // return value
-        return returnValue;
+        return played;
+    },
+    Pause: function (audioPlayer)
+    {
+        audioPlayer.pause();
     }
 };
